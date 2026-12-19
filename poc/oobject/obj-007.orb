@@ -1,0 +1,28 @@
+# PoC OBJ-007 — a `weak` property must not keep its object alive. The parser
+# records `weak` and IS_WEAK exists, but Context::IsWeak() is never read: the
+# property is stored as a strong reference and the object survives every
+# collection. `over` overwrites the frame that held the temporary Res.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+import "gc"
+
+class Res { pub var id; pub init(id) { self.id = id } }
+class Holder {
+    pub weak var ref
+    pub init(r) { self.ref = r }
+}
+
+func over(a, b, c) { x := a + b + c; return 0 }
+func make() { return new Holder(new Res(7)) }
+
+h := make()
+over(1, 2, 3)
+gc.collect()
+gc.collect()
+
+if h.ref == nil {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print("FAIL -- the weak property still holds:", h.ref)
+}

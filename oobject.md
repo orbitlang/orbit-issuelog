@@ -1,0 +1,369 @@
+# oobject: bug report
+
+**Component:** `orbit/orbiter/datatype/oobject.cpp` (object/type core: `MakeType`, property tables, type lifecycle) · **ID prefix:** `OBJ`
+**PoCs:** [`poc/oobject/`](poc/oobject/) (OBJ-002 … OBJ-007; OBJ-001 has none, see below) · **Last reviewed:** 2026-12-18
+**Status:** OPEN · PARTIAL · FIXED · WONTFIX, see [GUIDE.md](GUIDE.md).
+
+---
+
+## OBJ-007: A `weak` property is stored as a strong reference
+**Severity:** Medium (documented feature without effect: leaks, cycles kept alive) · **Status:** OPEN · **Location:** `orbit/liftoff/parser/parser.cpp:1055` (`decl->weak`), `orbit/orbiter/datatype/context.h:38` (`IsWeak`), `orbit/orbiter/datatype/obase.h:48` (`IS_WEAK`)
+**Found:** 2026-12-18 · orbit 06bad7d · Linux x86_64, clang 22, debug build · **Reproducibility:** always
+
+The README lists `weak` references among the language's features, and the
+parser accepts `pub weak var ref` and records `decl->weak`. Nothing reads it
+afterwards: the IR builder never turns it into `PropertyFlag::IS_WEAK`, and
+`Context::IsWeak()` has no caller in `liftoff` or `orbiter`. The property is
+an ordinary strong reference, so its object lives as long as the owner, and a
+cycle closed through a `weak` property is never broken.
+
+**PoC:** [`poc/oobject/obj-007.orb`](poc/oobject/obj-007.orb): a `Holder`
+whose `weak var ref` is the only reference to a `Res`, then two
+`gc.collect()` (confirmed live: `h.ref` still holds the `Res`). A stress run
+of 2000 such holders kept all 2000 objects alive.
+
+**Fix:** carry `decl->weak` into the property flags, and make the collector
+skip `IS_WEAK` properties when tracing and clear them (to nil) when their
+target is collected; or remove `weak` from the README and the parser until it
+is implemented.
+
+---
+
+## OBJ-006: `Hash` replaces a `hash` hook's error with "unhashable"
+**Severity:** Medium (wrong error kind and message; the real cause is lost) · **Status:** OPEN · **Location:** `orbit/orbiter/datatype/oops.cpp` (`Hash`)
+**Found:** 2026-11-10 · orbit 705c2f1 · environment not recorded · **Reproducibility:** always
+**Related:** found while checking VM-015 · same pattern as OBJ-005
+
+`Hash` takes `HASH_ERROR` for "unhashable" and raises a TypeError over the error
+already pending, so `d[key] = 1` with a `hash` hook that panics reports
+"unhashable type". It is the shape of OBJ-005, and the comment in the hook's
+wrapper (`ctbuilder.cpp`) expects the pending error to survive.
+
+**PoC:** [`poc/oobject/obj-006.orb`](poc/oobject/obj-006.orb) *(confirmed live: the
+two controls pass, the hook check fails)*.
+
+**Fix (suggested, not tried):** raise the TypeError only when no error is pending
+(`Orbiter::IsPanicking`).
+
+---
+
+## OBJ-005: `Dispatch` replaces an operator's own error with NotImplementedError
+**Severity:** Medium (wrong error kind and message; the real cause is lost) · **Status:** FIXED (2026-11-02) · **Location:** `orbit/orbiter/datatype/oops.cpp:34`, `:47` (`Dispatch`), `orbit/orbiter/runtime.cpp:610` (`Orbiter::IsPanicking`)
+**Found:** 2026-11-02 · orbit c7c37a6 · environment not recorded · **Reproducibility:** always
+**Related:** found while working on NUM-002
+
+**Fix verified (confirmed live).** `Dispatch` stops as soon as an operator has
+raised, after the left operand's and again after the right one's, instead of
+raising NotImplementedError over the error; the check goes through a new
+`Orbiter::IsPanicking(isolate)` helper. `big % 0`, `big // 0` and `big / 0` on
+a heap Number report RuntimeError "division by zero"; after a trapped or
+caught operator error nothing stays pending; an operator the left operand
+declines without an error still falls back to the right one (`3 * "x"`,
+`2 + 1.5`).
+
+<details><summary>Original report</summary>
+
+A type's binary operator (`ops.add`, `ops.mod`, …) returns `false` both when
+it does not handle the operands ("try the other one") and when it handled
+them and raised an error. `Dispatch` treats every `false` as the first case:
+it tries the right operand's operator, then raises NotImplementedError on
+top of the error already set:
+
+```orbit
+big := 9223372036854775807    # a heap Number (beyond 2^61-1)
+big % 0     # NotImplementedError: operator '%' not supported between 'Number' and 'Number'
+big // 0    # same, for '//'
+big / 0     # same, for '/'
+7 % 0       # RuntimeError: division by zero (two SMIs: the fast path, no Dispatch)
+```
+
+`NumberMod`, `NumberIDiv` and `NumberDiv` do set "division by zero"; the
+program never sees it. Every error a type's operator raises meets the same
+fate, so any range or overflow error added to the Number operators would be
+reported as "not supported". `Compare` already guards against this (`if
+(fiber->IsPanicking()) return -1`); `Dispatch` does not.
+
+**PoC:** [`poc/oobject/obj-005.orb`](poc/oobject/obj-005.orb) *(confirmed
+live: the two SMI controls pass, the three heap checks fail)*.
+
+**Fix (suggested, verified by probe, then reverted):** after an
+operator returns `false`, stop when an error is pending:
+
+```cpp
+if (op(left, right, result))
+    return true;
+
+if (orbiter::Fiber::Current()->IsPanicking())
+    return false;
+```
+
+in both branches of `Dispatch`.
+
+</details>
+
+---
+
+## OBJ-004: A trait implemented by a superclass is not seen by `IsTypeExtends`
+**Severity:** High (a normal call form is refused: the methods of a trait cannot be called on an instance of a subclass) · **Status:** FIXED (2026-10-26) · **Location:** `orbit/orbiter/datatype/oobject.cpp:13` (`IsTypeExtends`)
+**Found:** 2026-10-24 · orbit 5db5825 · environment not recorded · **Reproducibility:** always
+**Related:** found while checking VM-011
+
+**Fix verified (confirmed live).** `IsTypeExtends` looks in the MRO of every
+type along the superclass chain, as `TIFindProperty` and `GetSuper` already
+do. The C3 code is left as it is, and that is the model, not an oversight: a
+type's MRO holds the linearization of its own traits only, and the
+superclasses form the separate chain `O_GET_TYPE` walks. Copying the
+superclass's traits into every MRO would change the order `TIFindProperty`
+searches in, so a trait's method would win over the superclass's own override.
+The PoC passes 16 of 16, including the cases the fix must not disturb: a
+class's override still wins over its trait, `super` from a subclass still
+reaches the override, and a superclass is still not its subclass.
+
+<details><summary>Original report</summary>
+
+A subclass of a class that implements a trait is an instance of that trait,
+but the runtime does not see it:
+
+```orbit
+trait T { pub func twice() { return self.v * 2 } }
+class A impl T { pub var v = 21 }
+class B : A { }
+
+new A().twice()   // 42
+new B().twice()   // TypeError: method call requires 'T' instance as receiver
+new B() is T      // false
+```
+
+`C3::BuildMRO` returns at once when a class lists no traits of its own
+(`if (length == 0) return true;`), so `B` has no MRO; a class that lists its
+own traits (`class C : A impl U`) gets an MRO built from those alone. Neither
+includes the traits of the superclass. `IsTypeExtends` reads the MRO of the
+type it starts from only, then walks the superclass chain comparing the types
+themselves, never their MROs, so `T` (in `A`'s MRO) is not found from `B`.
+Property lookup walks the MRO of every type in the chain, which is why
+`new B().twice()` finds the method and then refuses the receiver.
+
+Every user of `IsTypeExtends` is affected: the receiver check of a method
+(`CheckReceiver`, `pcheck.cpp`), `is` (`vm.cpp:953`), the protected-access
+checks (`vm.cpp:467`, `vm.cpp:625`) and `MKMETH`.
+
+**PoC:** [`poc/oobject/obj-004.orb`](poc/oobject/obj-004.orb) *(confirmed
+live: the three controls pass; the inherited trait method is refused through
+an instance, a subclass with traits of its own, and a variable, and `is`
+answers false twice)*.
+
+**Fix (suggested, verified by probe, then reverted):** have `IsTypeExtends`
+look in the MRO of every type along the superclass chain, not only the first:
+
+```cpp
+for (const auto *cursor = type; cursor != nullptr; cursor = O_GET_TYPE(cursor)) {
+    if (cursor == target)
+        return true;
+
+    if (cursor->mro != nullptr) {
+        const auto *mro = (Tuple *) cursor->mro;
+
+        for (auto i = 0; i < mro->length; i++) {
+            if (mro->objects[i] == (OObject *) target)
+                return true;
+        }
+    }
+}
+
+return false;
+```
+
+</details>
+
+---
+
+## OBJ-003: `true` and `false` are named 'nil' wherever a type is printed
+**Severity:** Low (wrong diagnostics and display) · **Status:** FIXED (2026-10-15) · **Location:** `orbit/orbiter/datatype/oobject.cpp:315` (`GetTypeName`)
+**Found:** 2026-10-15 · orbit 70f350c · environment not recorded · **Reproducibility:** always
+**Related:** found while checking VM-009
+
+**Fix verified (confirmed live).** `GetTypeName` names both booleans `Bool`,
+by type as every other type is named; everything else that is neither a heap
+object nor an SMI keeps the `"nil"` fallback, now reached by `nil` on purpose.
+Messages now read `operator '+' not supported between 'Bool' and 'Number'`,
+and `trap` of a function returning true prints `ok<Bool>`. No suite or stdlib
+module matched on the old text. No `BOOLEAN` primitive was added, on purpose:
+a name is all the messages need.
+
+<details><summary>Original report</summary>
+
+`GetTypeName` files every value that is neither a heap object nor an SMI under
+the `BOOLEAN` primitive:
+
+```cpp
+if (!O_IS_OBJECT(object)) {
+    if (O_IS_SMI(object))
+        type = isolate->primitive[(int) InstanceType::NUMBER];
+    else
+        type = isolate->primitive[(int) InstanceType::BOOLEAN];
+}
+...
+memory::MemoryCopy(out_str, type != nullptr ? type->name : "nil", min_length);
+```
+
+No type is registered for `BOOLEAN` (`isolate.cpp` initializes no such
+primitive), so `type` is null and the name falls back to `"nil"`. `nil` takes
+the same road, since it is not a heap object either, and comes out right only
+by that accident. Every message built from `GetTypeName` inherits it:
+
+```
+io.print(trap t())        # t returns true  -> ok<nil>
+true + 1                  # operator '+' not supported between 'nil' and 'Number'
+false.nope                # 'nil' object has no property 'nope'
+```
+
+The value itself is fine: `unwrap()` returns `true`. Only its name is wrong.
+
+**PoC:** [`poc/oobject/obj-003.orb`](poc/oobject/obj-003.orb) *(confirmed live:
+4 of 6 checks fail; the two about `nil` pass)*. It asks only that a boolean is
+not called 'nil' and that `nil` still is, so it does not fix the new name in
+advance.
+
+**Fix (suggested, not tried):** give booleans a name of their own, either a
+registered `BOOLEAN` primitive or a dedicated branch in `GetTypeName`, and tell
+`nil` apart explicitly (`O_IS_NIL`) instead of through the null fallback.
+
+</details>
+
+---
+
+## OBJ-002: `GetTypeName` writes past the caller's buffer when a type name is long
+**Severity:** High (stack buffer overflow on an everyday error path) · **Status:** FIXED (2026-10-15) · **Location:** `orbit/orbiter/datatype/oobject.cpp:336` (`GetTypeName`)
+**Found:** 2026-10-15 · orbit 70f350c · environment not recorded · **Reproducibility:** always
+**Related:** found while checking OBJ-003
+
+**Fix verified (confirmed live).** The copy leaves room for the terminator: no
+abort at any name length, in an error message or in a printed Result. No
+caller passes a buffer size of 0 and none uses the return value, the two
+things the change could have broken. By design of the fix, a name longer than
+23 characters is cut short in messages (`'ConnectionPoolManagerFo'`); a larger
+buffer at the error-message call sites would show it whole.
+
+<details><summary>Original report</summary>
+
+```cpp
+if (out_str != nullptr) {
+    const auto min_length = std::min(length, out_size);
+
+    memory::MemoryCopy(out_str, type != nullptr ? type->name : "nil", min_length);
+
+    out_str[min_length] = '\0';
+}
+```
+
+When the name is as long as the buffer or longer, `min_length` is `out_size`
+and the terminator lands at `out_str[out_size]`, one byte past the end. Almost
+every caller passes a `char[24]`: `ErrorSetWithObjType` (`error.cpp:365`),
+which builds most of the runtime's `TypeError`s, `ResultToString`, the three
+hook dispatchers in `ctbuilder.cpp`, and others across `oops.cpp`, `vm.cpp`,
+`pcheck.cpp`, `stringformatter.cpp`, `iterator.cpp`, `future.cpp` and
+`native/prepare.cpp`.
+
+So a class whose name has 24 characters or more turns the most ordinary error
+about one of its instances into a stack buffer overflow. With a 23-character
+name all of these work; with 24:
+
+```
+x := new A23456789012345678901234()
+x + 1          # SIGABRT
+x()            # SIGABRT
+x.nope         # SIGABRT
+io.print(trap new A23456789012345678901234())   # SIGABRT
+```
+
+Under lldb the abort is `__stack_chk_fail` in `ResultToString`: the stack
+protector of a debug build catches the write. A build without the protector
+corrupts the byte after the buffer and carries on. Names that long are not
+exotic (`ConnectionPoolManagerForTheWholeApplication`, or simply
+`HttpConnectionPoolManager` at 25).
+
+**PoC:** [`poc/oobject/obj-002.orb`](poc/oobject/obj-002.orb) *(confirmed live:
+SIGABRT at the first check)*. It asks only that the program survives and that
+the name shows up in full or cut short, so it accepts either kind of fix.
+
+**Fix (verified by probe, then reverted):** leave room for the terminator,
+`std::min(length, out_size - 1)`. Names are then cut at 23 characters in
+messages, so a larger buffer at the error-message call sites, or formatting
+the name straight from `type->name` where the length is known, is worth
+considering as well.
+
+</details>
+
+---
+
+## OBJ-001: A collected TypeInfo frees nothing: no type destructor, `aux.dtor` never runs
+**Severity:** Medium (unbounded leak; latent null deref) · **Status:** OPEN · **Location:** `orbit/orbiter/datatype/oobject.cpp:151` (`MakeType`), `orbit/orbiter/memory/gc.cpp:178` (`GC::Free`)
+**Found:** 2026-09-30 · orbit 769716d · environment not recorded · **Reproducibility:** not reproduced
+
+A `TypeInfo` is an ordinary GC-tracked object (`MakeType` ends with
+`O_GC_TRACK_RETURN(isolate, ti, false)`), so it is reclaimed like anything else
+once its refcount drops to zero. What it owns, however, is never released:
+nothing in the engine acts as a type destructor.
+
+`GC::Free` runs `O_GET_TYPE(obj)->dtor`, which for a `TypeInfo` is the `dtor` of
+the meta-type `Type`. `TypeSetup` (`type.cpp`) installs none, so the object's
+memory is handed back and everything hanging off it is simply dropped:
+
+| Leaked on reclaim | Set by |
+|---|---|
+| `ti->name` (heap copy of the type name) | `MakeType` (`allocator.Alloc`) |
+| `ti->properties.p_array` | `TIPropertiesInit` |
+| one `INCREF` per property **name** and per property **value** | `TIPropertyAdd` |
+| `ti->mro` (an owned `Tuple`) | `c3.cpp:169` |
+| `ti->aux.data`, via the **never-invoked** `ti->aux.dtor` | see below |
+
+The property references are the worst of these: every value a type holds keeps
+`rc >= 1` forever, and an object with `rc > 0` is a root for this collector
+(`GC::ScanRoots`), so the whole graph reachable from a dead type stays live.
+
+`aux.dtor` is the clearest symptom because it exists *specifically* to be called
+and never is. Four call sites install one, and `grep` finds no caller:
+
+```cpp
+string->aux.dtor = (TypeInfoAUXDtor) StrGSTDtor;   // orstring.cpp:1982  (global string table)
+atom->aux.dtor   = AtomGATDtor;                    // atom.cpp:88        (global atom table)
+clazz->aux.dtor  = ClassBlueprintDtor;             // ctbuilder.cpp:368  (instance blueprint)
+module->aux.dtor = ModuleAUXDtor;                  // module.cpp:170     (exported FunctionDef array)
+```
+
+The first two belong to isolate primitives that live as long as the isolate, so
+they are moot; the last two are per class and per module and leak for real. Any
+program that builds types at runtime (every `class` declaration, every module
+type, the REPL, `eval`) leaks a little on each one.
+
+Second, latent defect in the same area: `GC::Free` dereferences
+`O_GET_TYPE(obj)` before checking it, and the root meta-type built by `TypeInit`
+has `O_GET_HEAD(ti).type_ == nullptr` by construction (`MakeType` with
+`super == nullptr`). Reclaiming that one object would null-deref. It is
+unreachable today because the isolate holds the primitives for its whole life,
+but the guard costs nothing.
+
+**PoC:** none: a leak is not observable through the CLI or a linked probe
+without a leak checker; verified by inspection (`grep` for `aux.dtor` callers,
+plus reading `GC::Free`). A future ASan/LSan run over a script that declares
+many classes would surface it.
+
+**Fix:** give `TypeInfo` a real destructor and route reclaim through it.
+
+1. Add a `TypeDtor(TypeInfo *)` and install it on the meta-type in `TypeSetup`,
+   so `GC::Free` picks it up for every type. It must, in order: call
+   `aux.dtor(self)` when set; `O_FAST_DECREF` every property name and value and
+   free `properties.p_array`; release `mro`; free `name`.
+2. Null-guard the type in `GC::Free` (`auto *type = O_GET_TYPE(obj); auto *dtor
+   = type != nullptr ? type->dtor : nullptr;`) so the root meta-type is safe.
+3. Audit the existing `aux.dtor` implementations once they actually run:
+   `ModuleAUXDtor` and `ClassBlueprintDtor` only free their block, which is
+   correct; `AtomGATDtor` / `StrGSTDtor` tear down the isolate-wide tables and
+   must stay unreachable for anything but isolate teardown.
+
+Note that a type reclaim also has to interact correctly with the refcount cycle
+between a module instance, its native functions and their `shared->module`
+backpointer (`function.cpp`): that cycle keeps module instances alive by design,
+so it is the *type* side that this finding is about.
+
+---

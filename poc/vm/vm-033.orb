@@ -1,0 +1,22 @@
+# PoC VM-033 — two `gc.collect()` called at the same time from two fibers must
+# both complete. RequestSTW makes the second requester wait for the first
+# without counting it as parked, while the first waits for every other mutator
+# to park; and ParkAtSafepoint counts a parked mutator without notifying the
+# waiting collector. The program hangs every time (the runner reports a timeout).
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+import "gc"
+
+func w(done) {
+    gc.collect()
+    done <- 1
+}
+
+done := Chan(capacity=2)
+spawn w(done)
+spawn w(done)
+<- done
+<- done
+
+io.print("ALL TESTS PASSED")

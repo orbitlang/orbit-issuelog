@@ -1,0 +1,35 @@
+# PoC VM-034 — a generator drained by two fibers at once must hand out every
+# value exactly once. ITRNXT does not handle CallResult::BUSY (another fiber is
+# running the generator): it falls through and stores the stale RR as the next
+# element, so values come out twice and a spurious nil appears.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+
+func counter(n) { loop i := 0; i < n; i++ { yield i } }
+
+func drain(g, out) {
+    seen := []
+    for var v in g { seen.append(v) }
+    out <- seen
+}
+
+N := 20000
+g := counter(N)
+out := Chan(capacity=2)
+spawn drain(g, out)
+spawn drain(g, out)
+a := <- out
+b := <- out
+
+all := {}
+bad := 0
+for var v in a { if all.has(v) { bad += 1 }; all.set(v, 1) }
+for var v in b { if all.has(v) { bad += 1 }; all.set(v, 1) }
+for var k in all.keys() { if !(k is Number) || k < 0 || k >= N { bad += 1 } }
+
+if bad == 0 && a.length() + b.length() == N {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print("FAIL -- items:", a.length() + b.length(), "expected:", N, "duplicates or spurious:", bad)
+}

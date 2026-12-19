@@ -1,0 +1,46 @@
+# PoC VM-031 — receiving from a closed, drained channel returns nil without a
+# panic (the contract in chan.h). CHRCV instead takes the ERROR path with no
+# panic set: the fiber ends silently, its catch and finally are skipped, and in
+# the main module the program exits 0 without running the rest.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+
+var fails = 0
+
+func check(name, got, expected) {
+    if got == expected {
+        io.print("OK   ", name)
+    } else {
+        io.print("FAIL ", name, "-- got:", got, "expected:", expected)
+        fails += 1
+    }
+}
+
+var ran_finally = false
+
+func recv_in_try(c) {
+    try {
+        v := <- c
+        return v
+    } finally {
+        ran_finally = true
+    }
+}
+
+c := Chan()
+c.close()
+check("unbuffered closed: receive returns nil", recv_in_try(c), nil)
+check("unbuffered closed: the finally runs", ran_finally, true)
+
+b := Chan(capacity=2)
+b <- 1
+b.close()
+check("buffered closed: the buffered value is delivered first", <- b, 1)
+check("buffered closed and drained: receive returns nil", <- b, nil)
+
+if fails == 0 {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print(fails, "TEST(S) FAILED")
+}

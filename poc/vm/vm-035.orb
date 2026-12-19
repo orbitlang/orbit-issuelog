@@ -1,0 +1,31 @@
+# PoC VM-035 — creating many async calls before awaiting them must not fail.
+# EvalAsync pushes each call on the global fiber queue, capped at
+# kGlobalQueueLengthMax (300), and raises "SchedulerError: failed to enqueue
+# fiber for execution" when the queue is full instead of waiting. Whether it
+# fills depends on timing: about one run in 40 fails, so a pass proves little.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+
+func sq(x) async { return x * x }
+
+var failed = 0
+
+func run_batch(n) {
+    futs := []
+    loop i := 0; i < n; i++ { futs.append(sq(i)) }
+    t := 0
+    for var f in futs { t += await f }
+    return t
+}
+
+loop r := 0; r < 20; r++ {
+    res := trap run_batch(5000)
+    if !res || res.unwrap() != 41654167500 { failed += 1 }
+}
+
+if failed == 0 {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print(failed, "BATCH(ES) FAILED")
+}

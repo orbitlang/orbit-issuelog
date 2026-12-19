@@ -1,0 +1,22 @@
+# PoC LIST-002 — comparing cyclic or very deep containers must not overflow the
+# native stack. ListEqual and the Dict comparison recurse through Equal with no
+# depth limit or cycle check, so `a == b` on two self-containing lists crashes
+# the process with SIGSEGV, even inside `trap`. The fix may return a result or
+# raise a catchable error: this PoC accepts either.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+
+a := [1]
+a.append(a)
+b := [1]
+b.append(b)
+r1 := trap (a == b)
+
+d := {"k": 1}
+d.set("self", d)
+e := {"k": 1}
+e.set("self", e)
+r2 := trap (d == e)
+
+io.print("ALL TESTS PASSED")

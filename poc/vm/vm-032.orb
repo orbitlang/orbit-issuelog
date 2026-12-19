@@ -1,0 +1,14 @@
+# PoC VM-032 — tostr of nested containers must not write past its recursion
+# guard. RGuard::Reserve passes element counts where IsolateAllocator takes
+# bytes: the first block is 1 byte, every growth reallocates to 2*capacity
+# bytes, and the pointers are written past the block into the neighbouring pool
+# blocks. Depth 64 already fails the following write to fd 1 (OS error 14), depth
+# 1000 aborts with "free(): invalid pointer". Invisible to ASan (stratum pools).
+# A list nested n deep prints as n pairs of brackets: 2000 characters here.
+# EXPECT: contains: LENGTH 2000
+
+import "io"
+
+l := []
+loop i := 0; i < 999; i++ { l = [l] }
+io.print("LENGTH", tostr(l).length())

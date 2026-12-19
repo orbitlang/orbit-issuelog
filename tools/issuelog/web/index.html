@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<script>
+  // Apply the saved palette and mode before the page paints, so it never
+  // flashes the wrong colors. The mode defaults to the system preference.
+  // localStorage can be unavailable on file:// pages.
+  (function () {
+    var theme = null, mode = null;
+    try {
+      theme = localStorage.getItem("issuelog:theme");
+      mode = localStorage.getItem("issuelog:mode");
+    } catch (e) {}
+    if (theme !== "orbit" && theme !== "nord") theme = "orbit";
+    if (mode !== "light" && mode !== "dark") {
+      mode = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-mode", mode);
+  })();
+</script>
+<style>
+/*{{STYLE}}*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1 class="logo"><span class="tilde">~/</span><span id="project"></span><span class="cursor" aria-hidden="true"></span></h1>
+    <p id="meta"></p>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" data-view="dashboard"><span class="idx">01</span>dashboard</button>
+    <button role="tab" data-view="stats"><span class="idx">02</span>statistics</button>
+    <button role="tab" data-view="timeline"><span class="idx">03</span>timeline</button>
+    <button role="tab" data-view="graph"><span class="idx">04</span>graph</button>
+  </nav>
+  <div class="tools">
+    <div class="switch" role="group" aria-label="Palette">
+      <button type="button" data-theme-choice="orbit">orbit</button>
+      <button type="button" data-theme-choice="nord">nord</button>
+    </div>
+    <button id="mode-toggle" class="ghost" type="button" aria-label="Switch between dark and light mode"></button>
+  </div>
+</header>
+
+<div class="filters">
+  <label>Component
+    <select id="filter-component"></select>
+  </label>
+  <span id="filter-note" class="muted"></span>
+</div>
+
+<main>
+  <section id="view-dashboard" class="view" role="tabpanel" aria-label="Dashboard"></section>
+  <section id="view-stats" class="view" role="tabpanel" aria-label="Statistics"></section>
+  <section id="view-timeline" class="view" role="tabpanel" aria-label="Timeline"></section>
+  <section id="view-graph" class="view" role="tabpanel" aria-label="Graph"></section>
+</main>
+
+<div class="statusbar" aria-hidden="true">
+  <span class="seg mode">ISSUELOG</span>
+  <span class="seg path" id="sb-path"></span>
+  <span class="seg" id="sb-open"></span>
+  <span class="spacer"></span>
+  <span class="seg" id="sb-revision"></span>
+  <span class="seg" id="sb-theme"></span>
+  <span class="seg" id="sb-generated"></span>
+</div>
+
+<div id="tooltip" role="tooltip" hidden></div>
+
+<script id="issuelog-data" type="application/json">{{DATA}}</script>
+<script>
+/*{{SCRIPT}}*/
+</script>
+</body>
+</html>

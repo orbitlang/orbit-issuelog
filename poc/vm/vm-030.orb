@@ -1,0 +1,27 @@
+# PoC VM-030 — on an unbuffered channel a sender that arrives before the
+# receiver must be paired with it. The sender is queued without its value, and
+# ChannelRecvCommon, finding the buffer empty, queues the receiver without waking
+# the sender: both fibers park forever (the runner reports a timeout).
+# Receiver first works.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+import "chrono"
+
+func rx(c, out) {
+    chrono.sleep(200)
+    v := <- c
+    out <- v
+}
+
+a := Chan()
+out := Chan(capacity=1)
+spawn rx(a, out)
+a <- 7
+got := <- out
+
+if got == 7 {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print("FAIL -- got:", got, "expected: 7")
+}

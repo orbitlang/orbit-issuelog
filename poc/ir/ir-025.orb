@@ -1,0 +1,23 @@
+# PoC IR-025 — a collection that runs before a spill slot is first written must
+# not read the slot. IntervalSpiller reserves spill slots with an ALLOCA that
+# does not zero them, and GC::ScanVMStack visits every word below SP that looks
+# like an object, so the collector follows whatever the VM stack held before.
+# On a stock run the stale word is usually zero and the PoC passes by luck: run
+# it with MALLOC_PERTURB_=65 (fresh heap filled with 0xBE) or under ASan/UBSan
+# to see the crash (SIGSEGV, or "misaligned address 0xbebebebe...").
+# The function and the class are needed: they shape the spill slots of the module.
+# EXPECT: contains: DONE
+
+import "io"
+import "gc"
+
+func check(name, got, expected) {
+}
+
+class Plain {
+}
+
+f0 := gc.collect()
+another := new Plain()
+
+io.print("DONE")
