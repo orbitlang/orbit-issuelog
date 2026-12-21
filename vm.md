@@ -7,9 +7,24 @@
 ---
 
 ## VM-037: A send to queued receivers overwrites a value not yet read: lost, null received
-**Severity:** High (silent data loss) · **Status:** OPEN · **Location:** `orbit/orbiter/datatype/chan.cpp:56` (`ChannelSendCommon`), `orbit/orbiter/datatype/chan.h:77` (`RingBuffer::Push`)
+**Severity:** High (silent data loss) · **Status:** FIXED (2026-12-21) · **Location:** `orbit/orbiter/datatype/chan.cpp:56` (`ChannelSendCommon`)
 **Found:** 2026-12-21 · orbit a308010 (plus the uncommitted VM-030 fix) · macOS 27.3 arm64, Apple clang 21, debug build · **Reproducibility:** always
 **Related:** found while checking VM-030
+
+**Fix verified (confirmed live).** `ChannelSendCommon` takes its fast path
+only when a receiver is queued and the buffer has a free slot. A send that
+finds receivers queued but the slot still holding a value a woken receiver has
+not popped yet falls through and blocks like a send on a full channel; the
+receiver that pops wakes it, and it retries. Every value now arrives exactly
+once and no receiver gets a null object pointer. The PoC passes, the VM-030
+PoC still passes, and the comments in `ChannelSendCommon` and
+`ChannelRecvCommon` that assumed an empty buffer behind a queued receiver were
+corrected. The feature suite `ortest/channels/01_unbuffered_rendezvous.orb`
+(in the target) now covers receivers queued before the sends, on `Chan()` and
+on `Chan(capacity=1)`. `RingBuffer::Push` still does not check the capacity:
+its callers keep the invariant.
+
+<details><summary>Original report</summary>
 
 `ChannelSendCommon` takes its fast path whenever a receiver is queued: it
 pushes the value into the buffer and wakes one receiver. The comment there
@@ -41,6 +56,8 @@ probe, reverted: with that condition the PoC receives every value, and the
 VM-030 PoC and the channels feature suite still pass. A guard in
 `RingBuffer::Push` (assert or refuse when full) would catch the next caller
 that breaks the invariant.
+
+</details>
 
 ---
 

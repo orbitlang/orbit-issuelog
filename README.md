@@ -63,7 +63,7 @@ add components or findings run it for you.
 | [scanner.md](scanner.md) | `orbit/liftoff/scanner` (scanner.cpp, scanner.h, token.h) (prefix `SCAN`) | 1/19 (+1 WONTFIX) |
 | [symtable.md](symtable.md) | `orbit/liftoff` (symtable.h, symtable.cpp) (prefix `SYM`) | 0/4 |
 | [utf8-stringbuilder.md](utf8-stringbuilder.md) | `orbit/orbiter/datatype/stringbuilder.cpp` (prefix `UTF8`) | 1/4 |
-| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 7/37 |
+| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 6/37 |
 
 ## Top priorities
 
@@ -149,7 +149,7 @@ When one closes, strike it and keep it:
 - ~~**UTF8-001**: `\u` escapes produce invalid UTF-8 for most Cyrillic / Latin-Ext-A~~ *(FIXED 2026-06-13)*
 - **IBUF-001**: `GetCurrentLine` OOB read + `size_t` underflow → crash (latent, no callers yet)
 - **OBJ-001**: no TypeInfo destructor: a collected type leaks its name, property table and `aux.data` (`aux.dtor` is never called), and pins every property value forever
-- **VM-037**: A send to queued receivers overwrites a value not yet read: lost, null received
+- ~~**VM-037**: A send to queued receivers overwrites a value not yet read: lost, null received~~ *(FIXED 2026-12-21, a send takes the fast path only when the buffer has a free slot, otherwise it blocks until the woken receiver pops)*
 
 ## Review log
 
@@ -260,4 +260,5 @@ and replace "in-progress" with the outcome when done.
 - 2026-12-18: `orbit/orbiter` runtime under stress (channels, generators, async, GC stop-the-world, shutdown; release, `MALLOC_PERTURB_`, ASan/UBSan and TSan builds on Linux, orbit `06bad7d`): filed, all OPEN: VM-030 (unbuffered channel, sender first, deadlock), VM-031 (`<-` on a closed channel ends the fiber silently), VM-032 (`RGuard` heap overflow in `tostr`), VM-033 (concurrent `gc.collect()` deadlock), VM-034 (generator shared by two fibers), VM-035 (async global queue capped at 300, nondeterministic), VM-036 (detached IOLoop thread at shutdown, TSan), IR-025 (uninitialized spill slots scanned by the GC), LIST-002 (unbounded recursion in `==` on cyclic containers), OBJ-007 (`weak` has no effect), DEC-001 (Decimal misaligned, new file `decimal.md`). New PoCs `poc/vm/vm-030..035.orb`, `poc/ir/ir-025.orb`, `poc/list/list-002.orb`, `poc/oobject/obj-007.orb`: all fail on the current build except `ir-025` (needs `MALLOC_PERTURB_=65` or ASan) and `vm-035` (fails about one run in 40). Fixes for VM-032, VM-033 and IR-025 verified by probe in a local build and reverted.
 - 2026-12-19: tracker moved out of `orbit/issues/` into this standalone repository.
 - 2026-12-21: `orbit/orbiter/datatype/chan.cpp` (`ChannelRecvCommon`): VM-030 FIXED: a receiver that queues itself on an empty unbuffered channel wakes one waiting sender, which retries and hands its value over. New feature suite `ortest/channels/01_unbuffered_rendezvous.orb`. Filed while verifying: VM-037 (High), a send that finds receivers queued pushes into a buffer that a woken receiver has not drained yet, overwriting a value and handing a later receiver a null object pointer (new PoC `poc/vm/vm-037.orb`, fix verified by probe).
+- 2026-12-21: `orbit/orbiter/datatype/chan.cpp` (`ChannelSendCommon`): VM-037 FIXED: a send that finds receivers queued takes the fast path only when the buffer has a free slot, otherwise it blocks until the woken receiver pops. Stale comments in `chan.cpp` and `chan.h` corrected; `ortest/channels/01_unbuffered_rendezvous.orb` covers receivers queued before the sends.
 
