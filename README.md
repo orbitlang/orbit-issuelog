@@ -63,7 +63,7 @@ add components or findings run it for you.
 | [scanner.md](scanner.md) | `orbit/liftoff/scanner` (scanner.cpp, scanner.h, token.h) (prefix `SCAN`) | 1/19 (+1 WONTFIX) |
 | [symtable.md](symtable.md) | `orbit/liftoff` (symtable.h, symtable.cpp) (prefix `SYM`) | 0/4 |
 | [utf8-stringbuilder.md](utf8-stringbuilder.md) | `orbit/orbiter/datatype/stringbuilder.cpp` (prefix `UTF8`) | 1/4 |
-| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 7/36 |
+| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 7/37 |
 
 ## Top priorities
 
@@ -118,7 +118,7 @@ When one closes, strike it and keep it:
 - ~~**IR-023**: an `if`, a loop or a `try` inside a `sync` block leaves the compiler on the block's scope, which `visitSyncBlock` never enters: the next block (an `if` after the `sync`, the catch or finally of a `try` around it) aborts the compile~~ *(FIXED 2026-11-20, `visitSyncBlock` enters the body's scope)*
 - ~~**VM-016**: a native function keeps `argv`, a pointer into the VM stack, across a hook (`equal`, `hash`, `tostr`...) that can grow and reallocate the stack: `list.contains`/`index`/`count`, `tuple.count` read freed memory~~ *(FIXED 2026-12-03, `CallNative` passes a copy of the arguments)*
 - **PARSE-023**: two anonymous functions in one scope abort the compile ("symbol already exists"): every anonymous function is named `func$0`, counted on the context just pushed for it; fix verified by probe
-- **VM-030**: an unbuffered channel deadlocks when the sender arrives before the receiver: the receiver queues itself without waking the queued sender
+- ~~**VM-030**: an unbuffered channel deadlocks when the sender arrives before the receiver: the receiver queues itself without waking the queued sender~~ *(FIXED 2026-12-21, a receiver queued on an empty unbuffered channel wakes one waiting sender)*
 - **VM-031**: `<-` on a closed, drained channel ends the fiber silently (`CHRCV` takes `ERROR` with no panic set): `catch`/`finally` skipped, the main module exits 0
 - **VM-032**: `RGuard::Reserve` passes element counts as bytes: every `tostr` of nested containers writes past its block (`free(): invalid pointer` at depth 1000); fix verified by probe
 - **VM-033**: two concurrent `gc.collect()` deadlock the stop-the-world (second requester not counted as parked, `ParkAtSafepoint` never notifies); fix verified by probe
@@ -149,6 +149,7 @@ When one closes, strike it and keep it:
 - ~~**UTF8-001**: `\u` escapes produce invalid UTF-8 for most Cyrillic / Latin-Ext-A~~ *(FIXED 2026-06-13)*
 - **IBUF-001**: `GetCurrentLine` OOB read + `size_t` underflow → crash (latent, no callers yet)
 - **OBJ-001**: no TypeInfo destructor: a collected type leaks its name, property table and `aux.data` (`aux.dtor` is never called), and pins every property value forever
+- **VM-037**: A send to queued receivers overwrites a value not yet read: lost, null received
 
 ## Review log
 
@@ -258,4 +259,5 @@ and replace "in-progress" with the outcome when done.
 - 2026-12-15: `orbit/orbiter/datatype/list.cpp` (`ListEqual`): LIST-001 FIXED: `ListEqual` sets `out = true` after the element loop, so two empty Lists, and any two Lists whose elements are all equal, compare equal every time.
 - 2026-12-18: `orbit/orbiter` runtime under stress (channels, generators, async, GC stop-the-world, shutdown; release, `MALLOC_PERTURB_`, ASan/UBSan and TSan builds on Linux, orbit `06bad7d`): filed, all OPEN: VM-030 (unbuffered channel, sender first, deadlock), VM-031 (`<-` on a closed channel ends the fiber silently), VM-032 (`RGuard` heap overflow in `tostr`), VM-033 (concurrent `gc.collect()` deadlock), VM-034 (generator shared by two fibers), VM-035 (async global queue capped at 300, nondeterministic), VM-036 (detached IOLoop thread at shutdown, TSan), IR-025 (uninitialized spill slots scanned by the GC), LIST-002 (unbounded recursion in `==` on cyclic containers), OBJ-007 (`weak` has no effect), DEC-001 (Decimal misaligned, new file `decimal.md`). New PoCs `poc/vm/vm-030..035.orb`, `poc/ir/ir-025.orb`, `poc/list/list-002.orb`, `poc/oobject/obj-007.orb`: all fail on the current build except `ir-025` (needs `MALLOC_PERTURB_=65` or ASan) and `vm-035` (fails about one run in 40). Fixes for VM-032, VM-033 and IR-025 verified by probe in a local build and reverted.
 - 2026-12-19: tracker moved out of `orbit/issues/` into this standalone repository.
+- 2026-12-21: `orbit/orbiter/datatype/chan.cpp` (`ChannelRecvCommon`): VM-030 FIXED: a receiver that queues itself on an empty unbuffered channel wakes one waiting sender, which retries and hands its value over. New feature suite `ortest/channels/01_unbuffered_rendezvous.orb`. Filed while verifying: VM-037 (High), a send that finds receivers queued pushes into a buffer that a woken receiver has not drained yet, overwriting a value and handing a later receiver a null object pointer (new PoC `poc/vm/vm-037.orb`, fix verified by probe).
 

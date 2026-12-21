@@ -1,8 +1,46 @@
 # vm: bug report
 
 **Component:** `orbit/orbiter` (interpreter: trap/panic unwind, register file) · **ID prefix:** `VM`
-**PoCs:** [`poc/vm/`](poc/vm/) · **Last reviewed:** 2026-12-18
+**PoCs:** [`poc/vm/`](poc/vm/) · **Last reviewed:** 2026-12-21
 **Status:** OPEN · PARTIAL · FIXED · WONTFIX, see [GUIDE.md](GUIDE.md).
+
+---
+
+## VM-037: A send to queued receivers overwrites a value not yet read: lost, null received
+**Severity:** High (silent data loss) · **Status:** OPEN · **Location:** `orbit/orbiter/datatype/chan.cpp:56` (`ChannelSendCommon`), `orbit/orbiter/datatype/chan.h:77` (`RingBuffer::Push`)
+**Found:** 2026-12-21 · orbit a308010 (plus the uncommitted VM-030 fix) · macOS 27.3 arm64, Apple clang 21, debug build · **Reproducibility:** always
+**Related:** found while checking VM-030
+
+`ChannelSendCommon` takes its fast path whenever a receiver is queued: it
+pushes the value into the buffer and wakes one receiver. The comment there
+assumes the buffer is empty in that case, but a receiver woken by a previous
+send stays off the queue without having popped yet, so a second send that
+still finds another receiver queued pushes into an occupied buffer.
+`RingBuffer::Push` does not check the capacity: on an unbuffered channel (one
+physical slot) the tail wraps onto the head, the second value overwrites the
+first and `length` becomes 2. The first receiver pops the second value; the
+next pops the slot the first `Pop` cleared and gets a null object pointer. A
+buffered channel with more receivers queued than free slots loses values the
+same way.
+
+The null pointer reaches user code: it prints as `nil` and compares equal to
+`nil`, but `v ?? x` keeps it and `tp_name(v)` reports `Type` (confirmed live).
+Any queued-receiver pattern (a pool of workers reading one channel) hits it as
+soon as the producer sends twice before the first worker runs.
+
+**PoC:** [`poc/vm/vm-037.orb`](poc/vm/vm-037.orb): two receivers queued on
+`Chan()`, then two sends from one fiber; three receivers queued on
+`Chan(capacity=1)`, then three sends (confirmed live: the unbuffered case
+receives `32` and the null pointer, the buffered one `4` and two null
+pointers).
+
+**Fix:** take the fast path only when the buffer has room
+(`channel->buffer.length < channel->buffer.capacity`); otherwise queue the
+sender as for a full channel, and the receiver that pops wakes it. Verified by
+probe, reverted: with that condition the PoC receives every value, and the
+VM-030 PoC and the channels feature suite still pass. A guard in
+`RingBuffer::Push` (assert or refuse when full) would catch the next caller
+that breaks the invariant.
 
 ---
 
@@ -210,8 +248,19 @@ register and `DISPATCH`, as for DELIVERED.
 ---
 
 ## VM-030: An unbuffered channel deadlocks when the sender arrives before the receiver
-**Severity:** High (hang) · **Status:** OPEN · **Location:** `orbit/orbiter/datatype/chan.cpp:100` (`ChannelRecvCommon`), `orbit/orbiter/datatype/chan.cpp:94` (sender queued)
+**Severity:** High (hang) · **Status:** FIXED (2026-12-21) · **Location:** `orbit/orbiter/datatype/chan.cpp:139` (`ChannelRecvCommon`)
 **Found:** 2026-12-18 · orbit 06bad7d · Linux x86_64, clang 22, debug build · **Reproducibility:** always
+
+**Fix verified (confirmed live).** `ChannelRecvCommon` now wakes one queued
+sender right after it queues a receiver that found an unbuffered channel empty.
+The sender retries its send, finds the receiver waiting and hands its value
+over through the fast path, so whichever side arrives first the two fibers
+meet instead of parking forever. The PoC passes. The new feature suite
+`ortest/channels/01_unbuffered_rendezvous.orb` (in the target) covers both
+arrival orders, several senders queued before one receiver and a long run of
+exchanges. Found while verifying: VM-037.
+
+<details><summary>Original report</summary>
 
 A sender that finds no waiting receiver on an unbuffered channel queues itself
 in `senders` without its value; it re-executes the send once woken. A receiver
@@ -228,6 +277,8 @@ live: hangs, the runner reports a timeout).
 **Fix:** in `ChannelRecvCommon`, before a receiver blocks on an empty
 unbuffered channel, dequeue and push one waiting sender: when it retries it
 finds the receiver queued and delivers through the fast path.
+
+</details>
 
 ---
 

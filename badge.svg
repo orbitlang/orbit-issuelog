@@ -1,19 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="167" height="20" role="img" aria-label="Orbit issues: 107/143 fixed">
-  <title>Orbit issues: 107/143 fixed</title>
-  <linearGradient id="shine-3ac0d916" x2="0" y2="100%">
+<svg xmlns="http://www.w3.org/2000/svg" width="167" height="20" role="img" aria-label="Orbit issues: 108/144 fixed">
+  <title>Orbit issues: 108/144 fixed</title>
+  <linearGradient id="shine-244a25b7" x2="0" y2="100%">
     <stop offset="0" stop-color="#fff" stop-opacity=".1"/>
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
-  <clipPath id="round-3ac0d916"><rect width="167" height="20" rx="3" fill="#fff"/></clipPath>
-  <g clip-path="url(#round-3ac0d916)">
+  <clipPath id="round-244a25b7"><rect width="167" height="20" rx="3" fill="#fff"/></clipPath>
+  <g clip-path="url(#round-244a25b7)">
     <rect width="77" height="20" fill="#3A3F4B"/>
     <rect x="77" width="90" height="20" fill="#B4233C"/>
-    <rect width="167" height="20" fill="url(#shine-3ac0d916)"/>
+    <rect width="167" height="20" fill="url(#shine-244a25b7)"/>
   </g>
   <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">
     <text x="385" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="650">Orbit issues</text>
     <text x="385" y="140" transform="scale(.1)" textLength="650">Orbit issues</text>
-    <text x="1220" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="780">107/143 fixed</text>
-    <text x="1220" y="140" transform="scale(.1)" textLength="780">107/143 fixed</text>
+    <text x="1220" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="780">108/144 fixed</text>
+    <text x="1220" y="140" transform="scale(.1)" textLength="780">108/144 fixed</text>
   </g>
 </svg>

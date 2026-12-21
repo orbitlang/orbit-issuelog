@@ -1,0 +1,77 @@
+# PoC VM-037: a send to a channel with receivers queued must not overwrite a
+# value that a woken receiver has not read yet. ChannelSendCommon takes the
+# fast path whenever a receiver is queued and pushes into the buffer, assuming
+# it is empty; but the receiver woken by the previous send may not have popped
+# yet. On an unbuffered channel (one physical slot) the second value overwrites
+# the first, the length grows past the capacity, and the second Pop returns the
+# slot the first Pop cleared: one value is lost and one receiver gets a null
+# object pointer (it prints as nil, but `??` keeps it and `tp_name` reports
+# `Type`). A buffered channel with more receivers queued than slots loses
+# values the same way.
+# Sends from one fiber, so every value must arrive exactly once.
+# EXPECT: contains: ALL TESTS PASSED
+
+import "io"
+import "chrono"
+
+var fails = 0
+
+func check(name, got, expected) {
+    if got == expected {
+        io.print("OK   ", name)
+    } else {
+        io.print("FAIL ", name, "-- got:", got, "expected:", expected)
+        fails += 1
+    }
+}
+
+func recv_one(c, out) {
+    v := <- c
+    out <- v
+}
+
+# Count and add the received values that are real Numbers.
+func numbers(values) {
+    n := 0
+    total := 0
+    for var v in values {
+        if tp_name(v) == "Number" {
+            n += 1
+            total += v
+        }
+    }
+    return [n, total]
+}
+
+# Unbuffered: two receivers queued, then two sends.
+a := Chan()
+a_out := Chan(capacity=2)
+spawn recv_one(a, a_out)
+spawn recv_one(a, a_out)
+chrono.sleep(200)
+a <- 16
+a <- 32
+x := <- a_out
+y := <- a_out
+check("unbuffered: 16 and 32 arrive once each", tostr(numbers([x, y])), "[2, 48]")
+
+# Buffered, capacity 1: three receivers queued, then three sends.
+b := Chan(capacity=1)
+b_out := Chan(capacity=3)
+spawn recv_one(b, b_out)
+spawn recv_one(b, b_out)
+spawn recv_one(b, b_out)
+chrono.sleep(200)
+b <- 1
+b <- 2
+b <- 4
+p := <- b_out
+q := <- b_out
+r := <- b_out
+check("buffered: 1, 2 and 4 arrive once each", tostr(numbers([p, q, r])), "[3, 7]")
+
+if fails == 0 {
+    io.print("ALL TESTS PASSED")
+} else {
+    io.print(fails, "TEST(S) FAILED")
+}
