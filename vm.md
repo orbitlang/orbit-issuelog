@@ -239,8 +239,19 @@ symptoms above are gone.
 ---
 
 ## VM-031: Receiving from a closed, drained channel ends the fiber silently
-**Severity:** High (silent control-flow loss: handlers skipped, exit 0) · **Status:** OPEN · **Location:** `orbit/orbiter/vm.cpp:1563` (`CHRCV`)
+**Severity:** High (silent control-flow loss: handlers skipped, exit 0) · **Status:** FIXED (2026-12-21) · **Location:** `orbit/orbiter/vm.cpp:1563` (`CHRCV`)
 **Found:** 2026-12-18 · orbit 06bad7d · Linux x86_64, clang 22, debug build · **Reproducibility:** always
+
+**Fix verified (confirmed live).** `CHRCV` no longer treats CLOSED as a
+failure: it stores nil in the destination register and goes on, as the
+contract in `chan.h` says. A receive on a closed channel still delivers the
+buffered values first, then returns nil; the rest of the block runs, `finally`
+runs, `trap` gets a success, and a receiver blocked before the close is woken
+with nil and continues. The PoC passes. The new feature suite
+`ortest/channels/02_closed_receive.orb` (in the target) covers these cases and
+checks that `try_recv` and `is_closed` agree.
+
+<details><summary>Original report</summary>
 
 `chan.h` documents that a receive on a closed, empty channel returns nil
 without a panic, and `ChannelRecvCommon` returns `ChannelRecvStatus::CLOSED`
@@ -261,6 +272,8 @@ channel after its last value (confirmed live: no output at all, exit 0).
 
 **Fix:** on CLOSED store the nil the channel returned in the destination
 register and `DISPATCH`, as for DELIVERED.
+
+</details>
 
 ---
 

@@ -63,7 +63,7 @@ add components or findings run it for you.
 | [scanner.md](scanner.md) | `orbit/liftoff/scanner` (scanner.cpp, scanner.h, token.h) (prefix `SCAN`) | 1/19 (+1 WONTFIX) |
 | [symtable.md](symtable.md) | `orbit/liftoff` (symtable.h, symtable.cpp) (prefix `SYM`) | 0/4 |
 | [utf8-stringbuilder.md](utf8-stringbuilder.md) | `orbit/orbiter/datatype/stringbuilder.cpp` (prefix `UTF8`) | 1/4 |
-| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 6/37 |
+| [vm.md](vm.md) | `orbit/orbiter` (interpreter: trap/panic unwind, register file) (prefix `VM`) | 5/37 |
 
 ## Top priorities
 
@@ -119,7 +119,7 @@ When one closes, strike it and keep it:
 - ~~**VM-016**: a native function keeps `argv`, a pointer into the VM stack, across a hook (`equal`, `hash`, `tostr`...) that can grow and reallocate the stack: `list.contains`/`index`/`count`, `tuple.count` read freed memory~~ *(FIXED 2026-12-03, `CallNative` passes a copy of the arguments)*
 - **PARSE-023**: two anonymous functions in one scope abort the compile ("symbol already exists"): every anonymous function is named `func$0`, counted on the context just pushed for it; fix verified by probe
 - ~~**VM-030**: an unbuffered channel deadlocks when the sender arrives before the receiver: the receiver queues itself without waking the queued sender~~ *(FIXED 2026-12-21, a receiver queued on an empty unbuffered channel wakes one waiting sender)*
-- **VM-031**: `<-` on a closed, drained channel ends the fiber silently (`CHRCV` takes `ERROR` with no panic set): `catch`/`finally` skipped, the main module exits 0
+- ~~**VM-031**: `<-` on a closed, drained channel ends the fiber silently (`CHRCV` takes `ERROR` with no panic set): `catch`/`finally` skipped, the main module exits 0~~ *(FIXED 2026-12-21, `CHRCV` stores nil and goes on when the channel is closed and drained)*
 - **VM-032**: `RGuard::Reserve` passes element counts as bytes: every `tostr` of nested containers writes past its block (`free(): invalid pointer` at depth 1000); fix verified by probe
 - **VM-033**: two concurrent `gc.collect()` deadlock the stop-the-world (second requester not counted as parked, `ParkAtSafepoint` never notifies); fix verified by probe
 - **VM-034**: a generator iterated by two fibers at once yields duplicates and `nil`: `ITRNXT` ignores `CallResult::BUSY`
@@ -261,4 +261,5 @@ and replace "in-progress" with the outcome when done.
 - 2026-12-19: tracker moved out of `orbit/issues/` into this standalone repository.
 - 2026-12-21: `orbit/orbiter/datatype/chan.cpp` (`ChannelRecvCommon`): VM-030 FIXED: a receiver that queues itself on an empty unbuffered channel wakes one waiting sender, which retries and hands its value over. New feature suite `ortest/channels/01_unbuffered_rendezvous.orb`. Filed while verifying: VM-037 (High), a send that finds receivers queued pushes into a buffer that a woken receiver has not drained yet, overwriting a value and handing a later receiver a null object pointer (new PoC `poc/vm/vm-037.orb`, fix verified by probe).
 - 2026-12-21: `orbit/orbiter/datatype/chan.cpp` (`ChannelSendCommon`): VM-037 FIXED: a send that finds receivers queued takes the fast path only when the buffer has a free slot, otherwise it blocks until the woken receiver pops. Stale comments in `chan.cpp` and `chan.h` corrected; `ortest/channels/01_unbuffered_rendezvous.orb` covers receivers queued before the sends.
+- 2026-12-21: `orbit/orbiter/vm.cpp` (`CHRCV`): VM-031 FIXED: a receive on a closed, drained channel returns nil and execution goes on (handlers, `trap`, the rest of the module). New feature suite `ortest/channels/02_closed_receive.orb`.
 
